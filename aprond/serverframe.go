@@ -2,10 +2,12 @@ package aprond
 
 import (
 	"encoding/json/jsontext"
+	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/apron-chat/apron-server-go/apron"
+	"github.com/apron-chat/apron-server-go/aprond/internal/push"
 	"github.com/apron-chat/apron-server-go/internal/auth/external"
 	"github.com/apron-chat/apron-server-go/internal/auth/passkey"
 	"github.com/apron-chat/apron-server-go/internal/authn"
@@ -55,7 +57,7 @@ func (s *Server) serverParams(baseURL string, revealed bool) apron.ServerInfo {
 		return scheme == "token" || scheme == passkey.Name && (!guests || s.config.GuestFirstPasskeys)
 	})
 	info := apron.ServerInfo{
-		Agent: "apron-go/10",
+		Agent: fmt.Sprintf("apron-go/%d", apron.Version),
 		// Package apron/server adds the capability of each handler and method the
 		// server has, such as rooms, status, and ext:command_list
 		// (methodCapabilities), so this lists only what no method stands
@@ -89,11 +91,19 @@ func (s *Server) serverParams(baseURL string, revealed bool) apron.ServerInfo {
 		ext = ext.With("emoji", emoji)
 	}
 	if !s.config.DisablePush {
-		push := map[string]jsontext.Value{"relay": jsontext.Value(`{}`), "wake": encodeJSON((urgentScopes | wakeJoined | wakeBadge).Names())}
-		if s.push.VAPID != nil {
-			push["webpush"] = encodeJSON(webpushKind{Key: s.push.VAPID.Public})
+		// Each kind's configuration carries the scopes the server supports
+		// for it (§4.9). For clients of version 10, which read the scopes
+		// from server.push.wake and the VAPID key from webpush.key, the
+		// frame carries both too, with webpush's.
+		scopes := push.Supported(push.WebPush).Names()
+		kinds := map[string]jsontext.Value{"wake": encodeJSON(scopes)}
+		if s.offersKind(push.WebPush) {
+			kinds[push.WebPush] = encodeJSON(webpushConfig{VAPIDKey: s.push.VAPID.Public, Key: s.push.VAPID.Public, Wake: scopes})
 		}
-		info.Push = push
+		if s.offersKind(push.Webhook) {
+			kinds[push.Webhook] = encodeJSON(s.webhookConfigLocked())
+		}
+		info.Push = kinds
 	}
 	if s.config.Welcome != "" {
 		info.Welcome = s.config.Welcome
@@ -137,7 +147,10 @@ func (s *Server) serverParams(baseURL string, revealed bool) apron.ServerInfo {
 	return info
 }
 
-// webpushKind is the server frame's push.webpush (§4.9).
-type webpushKind struct {
-	Key string `json:"key"`
+// webpushConfig is the server frame's push.webpush (§4.9.3): vapid_key,
+// and key, its version 10 name, for clients of that version.
+type webpushConfig struct {
+	VAPIDKey string   `json:"vapid_key"`
+	Key      string   `json:"key"`
+	Wake     []string `json:"wake"`
 }

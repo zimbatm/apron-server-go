@@ -136,6 +136,7 @@ func (s *Server) flushLocked() {
 		s.emoji.Entries(),
 		s.embeds.Entries(avatarOwner),
 		s.storedVAPID.Entries(),
+		s.webhookKeyEntries(false),
 		s.profile.Entries(),
 	)
 	if meta := s.metaLocked(); meta != s.storedMeta {
@@ -216,6 +217,10 @@ func (s *Server) restoreLocked() (map[string]bool, error) {
 		if s.push.VAPID, err = s.storedVAPID.Restore(entries[webpush.StoreKind][webpush.StoreID]); err != nil {
 			return nil, err
 		}
+	}
+	// The webhook signing key (§4.9.4) too.
+	if err := s.openWebhookKeysLocked(entries[webhookKeyKind][webhookKeyID]); err != nil {
+		return nil, err
 	}
 	s.ids.Restore(entries[accounts.UsedKind])
 
@@ -301,6 +306,7 @@ func (s *Server) restoreLocked() (map[string]bool, error) {
 	}); err != nil {
 		return nil, err
 	}
+	s.restoredWebhooksLocked()
 
 	// Nothing is connected yet (users.Table.Restore): guests are retired as
 	// if their last connections had just closed, and writes that had not
