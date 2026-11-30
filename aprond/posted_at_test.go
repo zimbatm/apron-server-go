@@ -60,8 +60,8 @@ func TestPostedAt(t *testing.T) {
 	}
 	var texts []string
 	for _, m := range messages {
-		if m.Ext[postedAtKey] != nil {
-			t.Fatalf("the time was saved in ext: %s", m.Ext[postedAtKey])
+		if m.Ext[PostedAtKey] != nil {
+			t.Fatalf("the time was saved in ext: %s", m.Ext[PostedAtKey])
 		}
 		texts = append(texts, m.Body.Text)
 	}
@@ -78,7 +78,7 @@ func TestPostedAt(t *testing.T) {
 	// A client's own request cannot set the time.
 	_, result := reader.request(t, "message", "m1", map[string]any{
 		"room_id": "general", "body": map[string]any{"text": "mine"},
-		"ext": map[string]any{postedAtKey: apron.LogIDAt(old).String()},
+		"ext": map[string]any{PostedAtKey: apron.LogIDAt(old).String()},
 	})
 	if id, _ := result["message_id"].(string); id <= later.String() {
 		t.Fatalf("a client set the time of its message: %v", result)

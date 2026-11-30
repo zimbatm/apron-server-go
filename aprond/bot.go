@@ -68,8 +68,23 @@ type BotOptions struct {
 // that Config.Roles grants roles to is the bot's to take, with those roles.
 func (r *Registrar) Bot(userID string, options BotOptions) (*Bot, error) {
 	if r.done.Load() {
-		panic(fmt.Sprintf("apron: extension %s made a bot after Init", r.name))
+		panic(fmt.Sprintf("apron: extension %s made a bot after Init; use Host.Bot", r.name))
 	}
+	b, err := r.Host.Bot(userID, options)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := b.conn(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// Bot is Registrar.Bot for a bot that the extension makes while the server
+// runs, such as the account of a user of another chat system whose
+// messages a bridge posts here. It connects at its first request.
+func (h *Host) Bot(userID string, options BotOptions) (*Bot, error) {
+	r := h
 	s := r.s
 	if !requestable(userID) {
 		return nil, fmt.Errorf("apron: %q is no user_id a bot can have", userID)
@@ -100,11 +115,7 @@ func (r *Registrar) Bot(userID string, options BotOptions) (*Bot, error) {
 		s.setScopeLocked(u, newRoomScope(options.Scope))
 	}
 	s.unlock()
-	b := &Bot{s: s, host: r.Host, userID: userID}
-	if _, err := b.conn(); err != nil {
-		return nil, err
-	}
-	return b, nil
+	return &Bot{s: s, host: h, userID: userID}, nil
 }
 
 // UserID is the bot's user_id.
@@ -520,9 +531,11 @@ func WithExt(value any) PostOption {
 	})
 }
 
-// postedAtKey is the ext key that carries PostedAt to the server, which
-// reads it only from a Session and never saves it.
-const postedAtKey = "aprond.posted_at"
+// PostedAtKey is the ext key that carries PostedAt to the server: a
+// log_id as a string. A Session that sends its own message request (Call)
+// sets it there. The server reads it only from a Session and never saves
+// it.
+const PostedAtKey = "aprond.posted_at"
 
 // PostedAt gives the message the time it had in another system, for an
 // extension that imports history: its log_id, and so its message_id and
@@ -537,7 +550,7 @@ func PostedAt(t time.Time) PostOption {
 		if p.params.Ext == nil {
 			p.params.Ext = make(apron.Ext)
 		}
-		p.params.Ext[postedAtKey] = jsontext.Value(strconv.Quote(apron.LogIDAt(t).String()))
+		p.params.Ext[PostedAtKey] = jsontext.Value(strconv.Quote(apron.LogIDAt(t).String()))
 	})
 }
 

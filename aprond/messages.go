@@ -94,9 +94,9 @@ func (s *Server) saveMessage(c *client, p apron.EditParams, reply server.Reply[a
 	// A session of an extension can give a new message a time in the past
 	// (PostedAt), under a key that is never saved.
 	var postedAt int64
-	if raw, ok := extWrite[postedAtKey]; ok {
+	if raw, ok := extWrite[PostedAtKey]; ok {
 		extWrite = maps.Clone(extWrite)
-		delete(extWrite, postedAtKey)
+		delete(extWrite, PostedAtKey)
 		if c.session != nil && !replacing {
 			postedAt, _ = strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
 		}

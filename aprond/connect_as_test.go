@@ -52,3 +52,35 @@ func TestConnectAs(t *testing.T) {
 		}
 	}
 }
+
+// An extension makes a bot while the server runs, and the bot posts.
+func TestBotAfterInit(t *testing.T) {
+	var host *Host
+	config := extensionConfig(testExtension{"bridge", func(r *Registrar) error {
+		host = r.Host
+		return nil
+	}})
+	_, httpServer := newTestServer(t, config)
+	reader := dialTestClient(t, httpServer)
+	reader.drain(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	bot, err := host.Bot("remote_mia", BotOptions{Name: "Mia"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.drain(t)
+	id, err := bot.Post(ctx, "general", "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reader.notification(t, "message")
+	from, _ := got["from"].(map[string]any)
+	if got["message_id"] != id.String() || from["user_id"] != "remote_mia" || from["name"] != "Mia" {
+		t.Fatalf("the reader got %#v", got)
+	}
+	if again, err := host.Bot("remote_mia", BotOptions{}); err != nil || again.UserID() != "remote_mia" {
+		t.Fatalf("the same bot again: %v", err)
+	}
+}
