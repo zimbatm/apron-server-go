@@ -245,3 +245,45 @@ func TestRestoreDiscardedMove(t *testing.T) {
 	}
 	_ = b
 }
+
+// A record from the past goes to its place in the log and in its room's,
+// whose history then starts at it, also after a restore.
+func TestRecordFromThePast(t *testing.T) {
+	l := NewLog()
+	l.RestoreSequence(100)
+	room := NewTimeline("a", 50, 50)
+	l.Append(New(50, KindRoom, map[string]any{"room_id": "a"}), room)
+	l.Append(New(60, KindMessage, map[string]any{"message_id": "60"}), room)
+	if id := l.FreeAt(60); id != 61 {
+		t.Fatalf("FreeAt(60) = %d, want 61", id)
+	}
+	if id := l.FreeAt(100); id != 0 {
+		t.Fatalf("FreeAt at the last log_id issued = %d, want 0", id)
+	}
+	l.Append(New(l.FreeAt(10), KindMessage, map[string]any{"message_id": "10"}), room)
+	l.Append(New(l.FreeAt(5), KindMessage, map[string]any{"message_id": "5"}), room)
+	check := func(l *Log, room *Timeline) {
+		t.Helper()
+		var ids []int64
+		for _, r := range l.Records() {
+			ids = append(ids, r.ID)
+		}
+		if !slices.Equal(ids, []int64{5, 10, 50, 60}) {
+			t.Fatalf("log = %v", ids)
+		}
+		if room.Records() != 4 || room.At(0) != 5 || room.HistoryID() != 5 || room.Latest() != 60 {
+			t.Fatalf("room has %d records from %d, history from %d, latest %d", room.Records(), room.At(0), room.HistoryID(), room.Latest())
+		}
+	}
+	check(l, room)
+
+	values := make(map[string]jsontext.Value)
+	for _, e := range l.Entries() {
+		values[e.ID] = e.Value
+	}
+	restored, again := NewLog(), NewTimeline("a", 50, 60)
+	if _, err := restored.Restore(values, func(string) *Timeline { return again }); err != nil {
+		t.Fatal(err)
+	}
+	check(restored, again)
+}

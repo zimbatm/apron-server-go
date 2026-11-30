@@ -581,7 +581,7 @@ func (t *Table[U, M]) logMembership(r *Room[U], from roomlog.Author, joined bool
 // Posted notes the first snapshot of a message the user id posted in r at
 // logID, which makes a member more recently active (§4.2.1).
 func (t *Table[U, M]) Posted(r *Room[U], id string, logID int64) {
-	if _, member := r.members[id]; member {
+	if _, member := r.members[id]; member && r.active[id] < logID {
 		r.active[id] = logID
 		if l := r.listed.Load(); l != nil && l.truncated {
 			r.listed.Store(nil)

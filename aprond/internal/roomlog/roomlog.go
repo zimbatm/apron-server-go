@@ -103,6 +103,22 @@ func NewLog() *Log {
 // time in milliseconds, or the previous log_id + 1.
 func (l *Log) NextID() int64 { return int64(l.clock.Next()) }
 
+// FreeAt returns the first log_id at or after id that no record holds, for
+// a record of a change that happened in the past, such as a message that
+// an extension imports from another system with its own time. It returns 0
+// when that log_id is not before the last one issued: the record is then
+// an ordinary one, and takes NextID.
+func (l *Log) FreeAt(id int64) int64 {
+	i, found := slices.BinarySearchFunc(l.records, id, compareID)
+	for ; found && i < len(l.records) && l.records[i].ID == id; i++ {
+		id++
+	}
+	if id >= int64(l.clock.Last()) {
+		return 0
+	}
+	return id
+}
+
 // LastIssued is the last log_id NextID issued, whether or not a record
 // holds it, which the server stores so that none is issued again.
 func (l *Log) LastIssued() int64 { return int64(l.clock.Last()) }
@@ -111,7 +127,9 @@ func (l *Log) LastIssued() int64 { return int64(l.clock.Last()) }
 func (l *Log) RestoreSequence(last int64) { l.clock.Restore(apron.LogID(last)) }
 
 // Append adds a committed record to the log, and to the log of each room
-// it belongs to, whose latest_log_id it becomes.
+// it belongs to, whose latest_log_id it becomes. A record with a log_id
+// from the past (FreeAt) goes to its place in log_id order, and a room's
+// history starts at it when it is before the room's creation.
 func (l *Log) Append(record *Record, rooms ...*Timeline) {
 	// log_ids rise, so a record almost always goes last.
 	i := len(l.records)
@@ -122,8 +140,13 @@ func (l *Log) Append(record *Record, rooms ...*Timeline) {
 	close(l.changed)
 	l.changed = make(chan struct{})
 	for _, t := range rooms {
-		t.records = append(t.records, record)
-		t.latest = record.ID
+		if n := len(t.records); n > 0 && t.records[n-1].ID > record.ID {
+			at, _ := slices.BinarySearchFunc(t.records, record.ID, compareID)
+			t.records = slices.Insert(t.records, at, record)
+		} else {
+			t.records = append(t.records, record)
+		}
+		t.latest = max(t.latest, record.ID)
 		if record.Rooms == nil {
 			// Most records are one room's: they share its list of one,
 			// which a second room's append copies, as its capacity is one.
@@ -230,7 +253,13 @@ func (t *Timeline) Created() int64 { return t.created }
 
 // HistoryID is the room's history_log_id (§4.3.3): where its retained
 // history starts, its creation until a part of it is discarded.
-func (t *Timeline) HistoryID() int64 { return max(t.created, t.retained) }
+func (t *Timeline) HistoryID() int64 {
+	if t.retained == 0 && len(t.records) > 0 && t.records[0].ID < t.created {
+		// A record from the past (Log.FreeAt) is before the creation.
+		return t.records[0].ID
+	}
+	return max(t.created, t.retained)
+}
 
 // Retained is the log_id from which the room's history is retained once a
 // part of it was discarded, 0 before, as the room's entry keeps it.
@@ -443,7 +472,9 @@ func (l *Log) Restore(entries map[string]jsontext.Value, room func(id string) *T
 		for _, id := range record.Rooms {
 			// A move snapshot that one of its rooms discarded is kept for
 			// the other (Discard).
-			if t := room(id); t != nil && record.ID >= t.HistoryID() {
+			// A record before the room's creation is one from the past
+			// (FreeAt): only what was discarded stays out.
+			if t := room(id); t != nil && record.ID >= t.retained {
 				t.records = append(t.records, record)
 				// A large room's entry may lag behind its latest record
 				// (rooms.Table.EntriesDue).

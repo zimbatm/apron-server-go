@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/apron-chat/apron-server-go/apron"
 	"github.com/apron-chat/apron-server-go/apron/server"
@@ -515,6 +517,27 @@ func WithExt(value any) PostOption {
 			p.params.Ext = make(apron.Ext)
 		}
 		p.params.Ext[p.extension] = encoded
+	})
+}
+
+// postedAtKey is the ext key that carries PostedAt to the server, which
+// reads it only from a Session and never saves it.
+const postedAtKey = "aprond.posted_at"
+
+// PostedAt gives the message the time it had in another system, for an
+// extension that imports history: its log_id, and so its message_id and
+// its place in the room, is t in milliseconds, or the first free log_id
+// after it. The message is no news: it changes no unread count and sends
+// no push, and Follow does not report it to a follower that is past its
+// log_id. A t that is not in the past leaves the message an ordinary one.
+// A room's history starts at its earliest message, also one from before
+// the room was made.
+func PostedAt(t time.Time) PostOption {
+	return postFunc(func(p *postRequest) {
+		if p.params.Ext == nil {
+			p.params.Ext = make(apron.Ext)
+		}
+		p.params.Ext[postedAtKey] = jsontext.Value(strconv.Quote(apron.LogIDAt(t).String()))
 	})
 }
 

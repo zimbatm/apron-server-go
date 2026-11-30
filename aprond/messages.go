@@ -2,7 +2,10 @@ package aprond
 
 import (
 	"encoding/json/jsontext"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -88,6 +91,16 @@ func (s *Server) saveMessage(c *client, p apron.EditParams, reply server.Reply[a
 		body = &p.Body
 	}
 	extWrite := p.Ext
+	// A session of an extension can give a new message a time in the past
+	// (PostedAt), under a key that is never saved.
+	var postedAt int64
+	if raw, ok := extWrite[postedAtKey]; ok {
+		extWrite = maps.Clone(extWrite)
+		delete(extWrite, postedAtKey)
+		if c.session != nil && !replacing {
+			postedAt, _ = strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
+		}
+	}
 	// The extensions' filters see what is saved, outside s.mu, and may
 	// change it or refuse it (Registrar.FilterMessage).
 	sharedFiltered := false
@@ -208,7 +221,16 @@ func (s *Server) saveMessage(c *client, p apron.EditParams, reply server.Reply[a
 		}
 	}
 
-	logID := s.log.NextID()
+	var logID int64
+	if postedAt > 0 {
+		logID = s.log.FreeAt(postedAt)
+	}
+	// imported is a message at a log_id from the past: it is no news, so
+	// it changes no unread count and wakes no device.
+	imported := logID != 0
+	if !imported {
+		logID = s.log.NextID()
+	}
 	if !replacing {
 		messageID = formatID(logID)
 	}
@@ -256,13 +278,16 @@ func (s *Server) saveMessage(c *client, p apron.EditParams, reply server.Reply[a
 	if moved {
 		movedFrom = s.rooms.Get(source)
 	}
-	s.messageUnreadLocked(current, previous, movedFrom)
-	if !replacing {
+	if !imported {
+		s.messageUnreadLocked(current, previous, movedFrom)
+	}
+	if !replacing && !imported {
 		// The author's own message moves their read position (§4.9).
 		s.unreadChangedLocked(u, destination.ID())
 	}
 	saved := current.Current()
 	switch {
+	case imported:
 	case !replacing:
 		s.wakeNewLocked(current, saved)
 	case current.pushHeld:

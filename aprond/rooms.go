@@ -750,6 +750,11 @@ func (s *Server) history(c *client, p apron.HistoryParams, reply server.Reply[ap
 		created = rooms[0].Log().HistoryID()
 	} else if s.logFloor > 0 {
 		floor = created
+	} else {
+		// A room with messages from the past (PostedAt) starts earlier.
+		for _, log := range logs {
+			created = min(created, log.HistoryID())
+		}
 	}
 	matching, more := roomlog.Page(logs, roomlog.Query{
 		After: after, HasAfter: hasAfter, Before: before, HasBefore: hasBefore,
